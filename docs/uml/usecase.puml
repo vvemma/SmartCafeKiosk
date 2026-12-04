@@ -1,0 +1,48 @@
+@startuml usecase
+left to right direction
+skinparam packageStyle rectangle
+title SmartCafe Kiosk - Use Case Diagram
+
+actor Customer as C
+actor Admin as A
+actor "PaymentSystem\n(외부 결제 모듈)" as P
+
+rectangle "SmartCafe Kiosk" {
+ package "고객 기능" {
+  usecase "메뉴 조회\n(카테고리/품절 표시)" as UC1
+  usecase "옵션 커스터마이징\n(온도/사이즈/토핑)" as UC2
+  usecase "장바구니 담기/삭제" as UC3
+  usecase "결제하기" as UC4
+  usecase "카드 결제" as UC4a
+  usecase "현금 결제" as UC4b
+  usecase "포인트 결제" as UC4c
+  usecase "영수증/대기번호 조회" as UC5
+ }
+ package "관리자 기능" {
+  usecase "관리자 로그인" as UA0
+  usecase "재고 조회 및 보충" as UA1
+  usecase "주문 상태 변경" as UA2
+  usecase "매출 통계 조회" as UA3
+ }
+}
+
+C --> UC1
+C --> UC2
+C --> UC3
+C --> UC4
+C --> UC5
+UC2 .> UC1 : <<extend>>
+UC4a .> UC4 : <<extend>>
+UC4b .> UC4 : <<extend>>
+UC4c .> UC4 : <<extend>>
+UC4 .> UC5 : <<include>>
+UC4a --> P
+
+
+UA1 <-- A
+UA2 <-- A
+UA3 <-- A
+UA1 .> UA0 : <<include>>
+UA2 .> UA0 : <<include>>
+UA3 .> UA0 : <<include>>
+@enduml

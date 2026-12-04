@@ -1,0 +1,47 @@
+@startuml activity
+title SmartCafe Kiosk - Activity Diagram (주문 흐름)
+start
+:모드 선택;
+if (고객 모드?) then (yes)
+  repeat
+    repeat
+      :카테고리/메뉴 선택;
+      if (재고 확인) then (부족)
+        :품절 안내;
+      else (충분)
+      endif
+    repeat while (품절?) is (yes: 메뉴 재선택)
+    ->no;
+    if (음료?) then (yes)
+      :온도(HOT/ICE)·사이즈 선택;
+      while (옵션 추가?) is (yes)
+        :옵션 데코레이터로 감싸기\n(샷/시럽/휘핑/두유);
+      endwhile (no)
+    endif
+    :수량 입력 후 장바구니 담기;
+  repeat while (메뉴 추가?) is (yes)
+  ->no;
+  :장바구니 확인;
+  repeat
+    :결제 수단 선택\n(카드/현금/포인트);
+    :PaymentStrategy.pay(total);
+  repeat while (결제 성공?) is (no: 실패 안내)
+  ->yes;
+  :대기번호 발급 / 옵저버 알림;
+  fork
+    :InventoryManager\n재고 차감;
+  fork again
+    :SalesManager\n매출 기록;
+  fork again
+    :OrderQueue\n주문 대기열 등록;
+  end fork
+  :영수증 및 대기번호 출력;
+else (관리자 모드)
+  :비밀번호 인증;
+  if (인증 성공?) then (yes)
+    :재고 관리 / 주문 상태 변경 / 매출 정산;
+  else (3회 실패)
+  endif
+endif
+stop
+@enduml
