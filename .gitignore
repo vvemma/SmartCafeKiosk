@@ -1,0 +1,6 @@
+out/
+*.class
+SmartCafeKiosk.jar
+.idea/
+*.iml
+.vscode/
