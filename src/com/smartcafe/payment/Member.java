@@ -17,12 +17,17 @@ public class Member {
 
     public synchronized int getPoints() { return points; }
 
-    synchronized void usePoints(int amount) {
-        if (amount > points) {
+    public synchronized void usePoints(int amount) {
+        if (amount < 0 || amount > points) {
             throw new IllegalStateException("포인트가 부족합니다.");
         }
         points -= amount;
     }
 
-    synchronized void addPoints(int amount) { points += amount; }
+    public synchronized void addPoints(int amount) {
+        if (amount < 0) {
+            throw new IllegalArgumentException("적립 포인트는 0 이상이어야 합니다.");
+        }
+        points += amount;
+    }
 }

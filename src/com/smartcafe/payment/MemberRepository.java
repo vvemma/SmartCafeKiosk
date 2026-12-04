@@ -25,6 +25,8 @@ public class MemberRepository {
         members.put(normalize(member.getPhone()), member);
     }
 
+    public void clear() { members.clear(); }
+
     public Optional<Member> findByPhone(String phone) {
         return Optional.ofNullable(members.get(normalize(phone)));
     }
