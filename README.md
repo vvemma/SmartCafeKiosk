@@ -16,7 +16,6 @@
 # macOS / Linux
 ./build.sh      # src 컴파일 → SmartCafeKiosk.jar 생성
 ./run.sh        # 실행 (jar 가 없으면 자동 빌드)
-./test.sh       # 자동 테스트 실행
 
 # Windows (더블클릭 가능, 빌드된 SmartCafeKiosk.jar 포함)
 run.bat         # 바로 실행
@@ -72,8 +71,7 @@ src/com/smartcafe/
 ├── manager/                  # InventoryManager, SalesManager (Singleton + Observer), RewardManager (Observer), SalesRecord
 ├── persistence/              # DataStore, FileDataStore (data/*.tsv 저장/복원)
 └── ui/                       # ConsoleKiosk(고객/관리자 화면), ConsoleInput(입력 검증)
-test/com/smartcafe/SmartCafeTests.java   # 의존성 없는 자동 테스트 (17개)
-docs/uml/                                # PlantUML 원본(.puml) + 렌더링 이미지(.png)
+docs/                                    # UML 이미지, 실행 화면 캡처, 최종 보고서, 발표 자료
 ```
 
 ---
@@ -90,7 +88,7 @@ docs/uml/                                # PlantUML 원본(.puml) + 렌더링 �
 | **Singleton** | `InventoryManager.getInstance()`, `SalesManager.getInstance()` | private 생성자 + 정적 인스턴스로 시스템 전체에서 재고/매출 데이터를 하나로 유지 |
 | **Observer** | `Order`(Subject) → `OrderObserver` ← `InventoryManager`, `SalesManager`, `RewardManager`, `OrderQueue` | 결제 확정 시 재고 차감, 매출 기록, 포인트 적립, 대기열 등록이 자동 실행되고, 취소 시에는 재고 복원, 매출 환불, 적립 회수가 실행됨. 포인트 적립 기능은 `Order`나 결제 코드를 고치지 않고 옵저버 하나만 추가해 구현 |
 | **Facade** | `KioskService` | UI는 서비스 하나만 사용. 주문 생성 시 옵저버 등록과 변경 후 저장을 한 곳에서 처리 |
-| **인터페이스 분리 (저장소)** | `DataStore` ← `FileDataStore` | 테스트에서는 저장소 없이 메모리만 쓰고, 실행 시에만 파일 저장. DB로 바꿀 때도 서비스 코드는 그대로 |
+| **인터페이스 분리 (저장소)** | `DataStore` ← `FileDataStore` | 메모리 전용 모드와 파일 저장 모드를 같은 코드로 지원. DB로 바꿀 때도 서비스 코드는 그대로 |
 
 ### 주요 구현 이슈
 * **데코레이터와 재고 연동**: 각 데코레이터가 `adjustIngredients()`로 재료를 추가하거나 대체(두유 변경은 우유를 두유로 대체)하므로, 옵션까지 반영한 정확한 재고 차감이 가능합니다.
@@ -106,14 +104,12 @@ docs/uml/                                # PlantUML 원본(.puml) + 렌더링 �
 
 ## 5. UML 다이어그램
 
-`docs/uml/*.puml`을 수정한 뒤 `java -jar plantuml.jar -charset UTF-8 -tpng docs/uml/*.puml`로 다시 렌더링합니다. (use case 다이어그램은 Graphviz가 필요합니다.)
-
 ### 유스케이스 다이어그램
-![Use Case](docs/uml/usecase.png)
+![Use Case](docs/usecase.png)
 
 ### 클래스 다이어그램
-![Class](docs/uml/class.png)
+![Class](docs/class.png)
 
 ### 액티비티 다이어그램
-![Activity](docs/uml/activity.png)
+![Activity](docs/activity.png)
 
