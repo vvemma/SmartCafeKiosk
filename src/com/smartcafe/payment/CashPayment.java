@@ -26,4 +26,10 @@ public class CashPayment implements PaymentStrategy {
                 "받은 금액: " + Money.format(insertedAmount),
                 "거스름돈: " + Money.format(change)));
     }
+
+    @Override
+    public PaymentResult refund(double amount) {
+        return PaymentResult.success(getMethodName(), amount, "현금이 반환되었습니다.", List.of(
+                "반환 금액: " + Money.format(amount)));
+    }
 }

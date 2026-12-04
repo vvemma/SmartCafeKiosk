@@ -64,6 +64,7 @@ package decorator {
 package payment {
   interface PaymentStrategy <<Strategy>> {
     + pay(amount : double) : PaymentResult
+    + refund(amount : double) : PaymentResult
     + getMethodName() : String
   }
   class CardPayment
@@ -83,13 +84,19 @@ package order {
     - orderNumber : int
     + addItem(item : MenuItem, qty : int)
     + getTotal() : double
+    + getSubtotal() : double
+    + getDiscount() : double
+    + applyCoupon(c : Coupon)
+    + setMember(m : Member)
     + checkout(s : PaymentStrategy) : PaymentResult
+    + cancel() : PaymentResult
     + advanceStatus()
     + addObserver(o : OrderObserver)
   }
   interface OrderObserver <<Observer>> {
     + onOrderConfirmed(o : Order)
     + onOrderStatusChanged(o : Order)
+    + onOrderCancelled(o : Order)
   }
   class OrderQueue {
     + issueNumber() : int
@@ -101,6 +108,7 @@ package order {
     PREPARING
     READY_FOR_PICKUP
     COMPLETED
+    CANCELLED
   }
 }
 
@@ -119,10 +127,48 @@ package manager {
     + getTodaySalesByMethod() : Map
     + getBestSellers(n : int) : List
   }
-  class SalesRecord
+  class SalesRecord {
+    - amount : double
+    - discount : double
+    - refunded : boolean
+  }
+  class RewardManager {
+    + {static} REWARD_RATE = 0.05
+  }
 }
 
-class KioskService <<Facade>>
+package coupon {
+  abstract class Coupon {
+    - code : String
+    - minOrderAmount : double
+    - used : boolean
+    + calculateDiscount(amount : double) : double
+    # {abstract} rawDiscount(amount : double) : double
+    + validate(amount : double) : String
+    + markUsed()
+    + restore()
+  }
+  class FixedAmountCoupon
+  class PercentCoupon
+  class CouponRepository
+}
+
+package persistence {
+  interface DataStore {
+    + load(s : KioskService)
+    + save(s : KioskService)
+  }
+  class FileDataStore
+}
+
+class KioskService <<Facade>> {
+  + newOrder() : Order
+  + checkout(o : Order, s : PaymentStrategy) : PaymentResult
+  + cancelOrder(o : Order) : PaymentResult
+  + restock(i : Ingredient, q : int)
+  + registerMember(phone : String, name : String) : Member
+  + save()
+}
 class ConsoleKiosk
 
 MenuItem <|-- Beverage
@@ -151,6 +197,17 @@ Order --> "*" OrderObserver : observers
 OrderObserver <|.. InventoryManager
 OrderObserver <|.. SalesManager
 OrderObserver <|.. OrderQueue
+OrderObserver <|.. RewardManager
+RewardManager ..> Member : 적립/회수
+Order --> "0..1" Coupon : coupon
+Order --> "0..1" Member : member
+Coupon <|-- FixedAmountCoupon
+Coupon <|-- PercentCoupon
+CouponRepository o--> "*" Coupon
+DataStore <|.. FileDataStore
+KioskService --> DataStore
+KioskService --> CouponRepository
+KioskService --> RewardManager
 SalesManager *--> "*" SalesRecord
 
 KioskService --> MenuBoard

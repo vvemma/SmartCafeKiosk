@@ -23,7 +23,16 @@ if (고객 모드?) then (yes)
   ->no;
   :장바구니 확인;
   repeat
+    if (쿠폰 코드 입력?) then (yes)
+      :쿠폰 검증 후 할인 적용\n(최소 주문 금액/1회용);
+    endif
     :결제 수단 선택\n(카드/현금/포인트);
+    if (적립 회원 입력?) then (yes)
+      if (등록된 회원?) then (no)
+        :즉석 회원 가입;
+      endif
+      :주문에 적립 회원 지정;
+    endif
     :PaymentStrategy.pay(total);
   repeat while (결제 성공?) is (no: 실패 안내)
   ->yes;
@@ -33,13 +42,31 @@ if (고객 모드?) then (yes)
   fork again
     :SalesManager\n매출 기록;
   fork again
+    :RewardManager\n5% 포인트 적립;
+  fork again
     :OrderQueue\n주문 대기열 등록;
   end fork
+  :쿠폰 사용 처리 / 파일 저장;
   :영수증 및 대기번호 출력;
 else (관리자 모드)
   :비밀번호 인증;
   if (인증 성공?) then (yes)
-    :재고 관리 / 주문 상태 변경 / 매출 정산;
+    :재고 관리 / 매출 정산 / 회원·쿠폰 조회;
+    if (주문 처리?) then (상태 변경)
+      :다음 단계로 변경\n(WAITING→PREPARING→READY→COMPLETED);
+    else (취소/환불)
+      :PaymentStrategy.refund();
+      fork
+        :매출 환불 처리;
+      fork again
+        :적립 포인트 회수\n쿠폰 복원;
+      fork again
+        if (제조 전(WAITING)?) then (yes)
+          :재고 복원;
+        endif
+      end fork
+    endif
+    :파일 저장;
   else (3회 실패)
   endif
 endif

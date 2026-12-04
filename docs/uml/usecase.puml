@@ -17,12 +17,16 @@ rectangle "SmartCafe Kiosk" {
   usecase "현금 결제" as UC4b
   usecase "포인트 결제" as UC4c
   usecase "영수증/대기번호 조회" as UC5
+  usecase "쿠폰 적용" as UC6
+  usecase "포인트 적립\n(회원 가입)" as UC7
  }
  package "관리자 기능" {
   usecase "관리자 로그인" as UA0
   usecase "재고 조회 및 보충" as UA1
   usecase "주문 상태 변경" as UA2
   usecase "매출 통계 조회" as UA3
+  usecase "주문 취소/환불" as UA4
+  usecase "회원/쿠폰 현황 조회" as UA5
  }
 }
 
@@ -36,13 +40,19 @@ UC4a .> UC4 : <<extend>>
 UC4b .> UC4 : <<extend>>
 UC4c .> UC4 : <<extend>>
 UC4 .> UC5 : <<include>>
+UC6 .> UC4 : <<extend>>
+UC7 .> UC4 : <<extend>>
 UC4a --> P
 
 
 UA1 <-- A
 UA2 <-- A
 UA3 <-- A
+UA4 <-- A
+UA5 <-- A
 UA1 .> UA0 : <<include>>
 UA2 .> UA0 : <<include>>
 UA3 .> UA0 : <<include>>
+UA4 .> UA0 : <<include>>
+UA5 .> UA0 : <<include>>
 @enduml

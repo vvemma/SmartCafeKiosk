@@ -16,6 +16,11 @@ public class OrderQueue implements OrderObserver {
         return ++lastNumber;
     }
 
+    public synchronized int getLastNumber() { return lastNumber; }
+
+    /** 저장된 마지막 번호부터 이어서 발급한다 (재시작 시 번호 중복 방지). */
+    public synchronized void setLastNumber(int lastNumber) { this.lastNumber = lastNumber; }
+
     @Override
     public synchronized void onOrderConfirmed(Order order) {
         orders.add(order);
@@ -26,7 +31,7 @@ public class OrderQueue implements OrderObserver {
     }
 
     public synchronized List<Order> getActiveOrders() {
-        return orders.stream().filter(o -> o.getStatus() != OrderStatus.COMPLETED).collect(Collectors.toList());
+        return orders.stream().filter(o -> o.getStatus().isActive()).collect(Collectors.toList());
     }
 
     public synchronized Optional<Order> findByNumber(int orderNumber) {
