@@ -1,5 +1,8 @@
 package com.smartcafe;
 
+import com.smartcafe.coupon.Coupon;
+import com.smartcafe.coupon.FixedAmountCoupon;
+import com.smartcafe.coupon.PercentCoupon;
 import com.smartcafe.decorator.OptionType;
 import com.smartcafe.decorator.ShotDecorator;
 import com.smartcafe.decorator.SoyMilkDecorator;
@@ -16,6 +19,7 @@ import com.smartcafe.order.Order;
 import com.smartcafe.order.OrderStatus;
 import com.smartcafe.payment.CardPayment;
 import com.smartcafe.payment.CashPayment;
+import com.smartcafe.payment.Member;
 import com.smartcafe.payment.PaymentResult;
 import com.smartcafe.payment.PointPayment;
 import com.smartcafe.ui.ConsoleKiosk;
@@ -24,6 +28,8 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -44,6 +50,11 @@ public class SmartCafeTests {
         run("stock shortage -> sold out and cart limit", SmartCafeTests::soldOut);
         run("order status flow", SmartCafeTests::statusFlow);
         run("sales report by method and best sellers", SmartCafeTests::salesReport);
+        run("coupons: fixed/percent, min order, single use", SmartCafeTests::coupons);
+        run("5% reward for card/cash members via observer", SmartCafeTests::rewardForAnyPaymentMethod);
+        run("cancel while WAITING refunds and restores everything", SmartCafeTests::cancelWaiting);
+        run("cancel while PREPARING keeps ingredients consumed", SmartCafeTests::cancelPreparing);
+        run("file persistence round trip", SmartCafeTests::persistenceRoundTrip);
         run("console end-to-end scenario", SmartCafeTests::consoleScenario);
 
         System.out.println();
@@ -103,9 +114,14 @@ public class SmartCafeTests {
     static void pointPayment() {
         KioskService s = fresh();
         var repo = s.getMemberRepository();
-        PaymentResult r = new PointPayment(repo, "01012345678").pay(4000);
+        Order order = s.newOrder();
+        order.addItem(beverage(s, "아메리카노", Temperature.HOT, Size.REGULAR), 1);
+        Member kim = repo.findByPhone("010-1234-5678").get();
+        order.setMember(kim);
+        PaymentResult r = s.checkout(order, new PointPayment(repo, "01012345678"));
         assertTrue(r.isSuccess(), "success");
-        assertEq(20000 - 4000 + 200, repo.findByPhone("010-1234-5678").get().getPoints(), "balance");
+        assertEq(200, order.getEarnedPoints(), "5% reward");
+        assertEq(20000 - 4000 + 200, kim.getPoints(), "balance");
         assertTrue(!new PointPayment(repo, "010-9876-5432").pay(4000).isSuccess(), "insufficient points");
         assertEq(3000, repo.findByPhone("010-9876-5432").get().getPoints(), "unchanged on failure");
         assertTrue(!new PointPayment(repo, "010-0000-0000").pay(100).isSuccess(), "unknown member");
@@ -196,6 +212,137 @@ public class SmartCafeTests {
         assertEq(4, sales.getBestSellers(1).get(0).getValue(), "best seller count");
     }
 
+    static void coupons() {
+        Coupon fixed = new FixedAmountCoupon("WELCOME1000", 1000, 5000);
+        assertTrue(fixed.validate(4000) != null, "below min order");
+        assertEq(1000.0, fixed.calculateDiscount(6000), "fixed");
+        assertEq(500.0, new FixedAmountCoupon("X", 1000, 0).calculateDiscount(500), "capped at order amount");
+        assertEq(450.0, new PercentCoupon("P", 10, 0).calculateDiscount(4500), "percent");
+
+        KioskService s = fresh();
+        Coupon sale = s.getCouponRepository().findByCode("sale10").orElseThrow();
+        Order order = s.newOrder();
+        order.addItem(beverage(s, "카페라떼", Temperature.HOT, Size.REGULAR), 2);
+        order.applyCoupon(sale);
+        assertEq(9000.0, order.getSubtotal(), "subtotal");
+        assertEq(8100.0, order.getTotal(), "discounted total");
+        assertTrue(!s.checkout(order, new CashPayment(8000)).isSuccess(), "insufficient for discounted total");
+        assertTrue(!sale.isUsed(), "coupon not used on failed payment");
+        assertTrue(s.checkout(order, new CashPayment(8100)).isSuccess(), "paid");
+        assertTrue(sale.isUsed(), "coupon used");
+        assertEq(8100.0, s.getSales().getTodayTotal(), "sales record paid amount");
+        assertEq(900.0, s.getSales().getTodayDiscountTotal(), "discount recorded");
+        Order again = s.newOrder();
+        again.addItem(byName(s, "마카롱"), 1);
+        expectThrows(() -> again.applyCoupon(sale), "single use");
+    }
+
+    static void rewardForAnyPaymentMethod() {
+        KioskService s = fresh();
+        Member lee = s.findMember("010-9876-5432").orElseThrow();
+        Order card = s.newOrder();
+        card.addItem(byName(s, "뉴욕 치즈케이크"), 2);
+        card.setMember(lee);
+        assertTrue(s.checkout(card, new CardPayment("1234567890123456", 0)).isSuccess(), "card");
+        assertEq(3000 + 550, lee.getPoints(), "card reward");
+
+        Member newbie = s.registerMember("01055556666", "박신규");
+        assertEq("010-5555-6666", newbie.getPhone(), "formatted phone");
+        Order cash = s.newOrder();
+        cash.addItem(byName(s, "마카롱"), 1);
+        cash.setMember(newbie);
+        assertTrue(s.checkout(cash, new CashPayment(2500)).isSuccess(), "cash");
+        assertEq(125, newbie.getPoints(), "cash reward");
+        expectThrows(() -> s.registerMember("12345", "x"), "invalid phone");
+    }
+
+    static void cancelWaiting() {
+        KioskService s = fresh();
+        Member kim = s.findMember("010-1234-5678").orElseThrow();
+        Coupon welcome = s.getCouponRepository().findByCode("WELCOME1000").orElseThrow();
+        Order order = s.newOrder();
+        order.addItem(beverage(s, "카페라떼", Temperature.ICE, Size.REGULAR), 2);
+        order.applyCoupon(welcome);
+        order.setMember(kim);
+        assertTrue(s.checkout(order, new PointPayment(s.getMemberRepository(), "010-1234-5678")).isSuccess(), "paid");
+        assertEq(20000 - 8000 + 400, kim.getPoints(), "after payment");
+        assertEq(28, s.getInventory().getStock(Ingredient.MILK), "milk consumed");
+
+        PaymentResult refund = s.cancelOrder(order);
+        assertTrue(refund.isSuccess(), "refund ok");
+        assertEq(OrderStatus.CANCELLED, order.getStatus(), "cancelled");
+        assertEq(20000, kim.getPoints(), "points restored and reward revoked");
+        assertTrue(!welcome.isUsed(), "coupon restored");
+        assertEq(30, s.getInventory().getStock(Ingredient.MILK), "milk restored");
+        assertEq(50, s.getInventory().getStock(Ingredient.ICE), "ice restored");
+        assertEq(0.0, s.getSales().getTodayTotal(), "sales excluded");
+        assertEq(1, s.getSales().getTodayRefundCount(), "refund counted");
+        assertEq(0, s.getSales().getBestSellers(3).size(), "no best sellers from refunded");
+        assertEq(0, s.getOrderQueue().getActiveOrders().size(), "removed from active queue");
+        expectThrows(order::cancel, "cannot cancel twice");
+    }
+
+    static void cancelPreparing() {
+        KioskService s = fresh();
+        Order order = s.newOrder();
+        order.addItem(byName(s, "마카롱"), 2);
+        assertTrue(s.checkout(order, new CardPayment("1234567890123456", 0)).isSuccess(), "paid");
+        order.advanceStatus();
+        assertTrue(s.cancelOrder(order).isSuccess(), "refund ok");
+        assertEq(10, s.getInventory().getStock(Ingredient.MACARON), "not restored after preparing started");
+
+        Order ready = s.newOrder();
+        ready.addItem(byName(s, "마카롱"), 1);
+        s.checkout(ready, new CashPayment(2500));
+        ready.advanceStatus();
+        ready.advanceStatus();
+        expectThrows(ready::cancel, "cannot cancel READY_FOR_PICKUP");
+    }
+
+    static void persistenceRoundTrip() {
+        Path dir;
+        try {
+            dir = Files.createTempDirectory("smartcafe-test");
+        } catch (java.io.IOException e) {
+            throw new RuntimeException(e);
+        }
+        try {
+            KioskService s = KioskService.createPersistent(dir);
+            Order order = s.newOrder();
+            order.addItem(byName(s, "뉴욕 치즈케이크"), 2);
+            order.applyCoupon(s.getCouponRepository().findByCode("VIP3000").orElseThrow());
+            order.setMember(s.registerMember("010-1111-2222", "최저장"));
+            assertTrue(s.checkout(order, new CashPayment(10000)).isSuccess(), "paid");
+            Order refunded = s.newOrder();
+            refunded.addItem(byName(s, "마카롱"), 1);
+            s.checkout(refunded, new CashPayment(2500));
+            s.cancelOrder(refunded);
+            s.restock(Ingredient.MILK, 7);
+
+            KioskService reloaded = KioskService.createPersistent(dir);
+            assertEq(3, reloaded.getInventory().getStock(Ingredient.CHEESECAKE), "inventory");
+            assertEq(37, reloaded.getInventory().getStock(Ingredient.MILK), "restock");
+            assertEq(12, reloaded.getInventory().getStock(Ingredient.MACARON), "cancelled order restored");
+            assertEq(400, reloaded.findMember("01011112222").orElseThrow().getPoints(), "member + reward");
+            assertTrue(reloaded.getCouponRepository().findByCode("VIP3000").orElseThrow().isUsed(), "coupon used");
+            assertTrue(!reloaded.getCouponRepository().findByCode("SALE10").orElseThrow().isUsed(), "coupon unused");
+            assertEq(8000.0, reloaded.getSales().getTodayTotal(), "sales");
+            assertEq(1, reloaded.getSales().getTodayRefundCount(), "refund");
+            assertEq(3000.0, reloaded.getSales().getTodayDiscountTotal(), "discount");
+            assertEq(2, reloaded.getOrderQueue().getLastNumber(), "order number continues");
+            Order next = reloaded.newOrder();
+            next.addItem(byName(reloaded, "마카롱"), 1);
+            reloaded.checkout(next, new CashPayment(2500));
+            assertEq(3, next.getOrderNumber(), "next number");
+        } finally {
+            try (var files = Files.walk(dir)) {
+                files.sorted(java.util.Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
+            } catch (java.io.IOException ignored) {
+                // best-effort cleanup
+            }
+        }
+    }
+
     static void consoleScenario() {
         KioskService s = fresh();
         String script = String.join("\n",
@@ -204,9 +351,10 @@ public class SmartCafeTests {
                 "2", "2",       // ICE, Large
                 "1", "2", "0",  // + shot, + syrup, done
                 "2",            // qty 2
-                "3", "2", "20000", "", // pay cash 20000, enter
+                "3", "SALE10",  // pay, 10% coupon (11,000 -> 9,900)
+                "2", "010-1234-5678", "20000", "", // cash, reward member, insert 20000, enter
                 "2", "0000", "1234",   // admin: wrong pw, then correct
-                "3", "1", "0",         // advance order #1 to PREPARING
+                "3", "1", "1", "0",    // order #1 -> next step (PREPARING), back
                 "4", "0",              // sales report, logout
                 "0") + "\n";
         ByteArrayOutputStream buf = new ByteArrayOutputStream();
@@ -214,10 +362,12 @@ public class SmartCafeTests {
                 new PrintStream(buf, true, StandardCharsets.UTF_8)).run();
         String output = buf.toString(StandardCharsets.UTF_8);
         assertContains(output, "아메리카노(ICE/Large) + 샷 추가 + 바닐라 시럽 추가 x2");
-        assertContains(output, "거스름돈: 9,000원");
+        assertContains(output, "쿠폰 할인 : -1,100원 (SALE10)");
+        assertContains(output, "거스름돈: 10,100원");
+        assertContains(output, "포인트 적립 : 김민수님 +495P (잔여 20495P)");
         assertContains(output, "비밀번호가 올바르지 않습니다");
         assertContains(output, "#001 WAITING → PREPARING");
-        assertContains(output, "총 매출액    : 11,000원");
+        assertContains(output, "총 매출액    : 9,900원");
         assertContains(output, "1위. 아메리카노 - 2개");
     }
 

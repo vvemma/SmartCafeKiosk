@@ -1,9 +1,11 @@
 package com.smartcafe.ui;
 
 import com.smartcafe.KioskService;
+import com.smartcafe.coupon.Coupon;
 import com.smartcafe.decorator.OptionDecorator;
 import com.smartcafe.decorator.OptionType;
 import com.smartcafe.manager.InventoryManager;
+import com.smartcafe.manager.RewardManager;
 import com.smartcafe.manager.SalesManager;
 import com.smartcafe.menu.Beverage;
 import com.smartcafe.menu.Category;
@@ -55,6 +57,8 @@ public class ConsoleKiosk {
             mainLoop();
         } catch (ConsoleInput.EndOfInputException e) {
             out.println();
+        } finally {
+            service.save();
         }
         out.println("SmartCafe 키오스크를 종료합니다. 감사합니다!");
     }
@@ -81,7 +85,7 @@ public class ConsoleKiosk {
         Order cart = service.newOrder();
         while (true) {
             out.println();
-            out.println("[고객 모드]  장바구니: " + cart.getItems().size() + "개 / " + Money.format(cart.getTotal()));
+            out.println("[고객 모드]  장바구니: " + cart.getItems().size() + "개 / " + Money.format(cart.getSubtotal()));
             out.println(" 1. 메뉴 보기 / 담기");
             out.println(" 2. 장바구니 확인 / 삭제");
             out.println(" 3. 결제하기");
@@ -208,7 +212,12 @@ public class ConsoleKiosk {
                     Money.format(line.getSubtotal()));
         }
         out.println(THIN);
-        out.println(" 합계: " + Money.format(cart.getTotal()));
+        out.println(" 합계: " + Money.format(cart.getSubtotal()));
+        if (cart.getCoupon() != null) {
+            out.println(" 쿠폰: " + cart.getCoupon().getCode() + " (" + cart.getCoupon().getBenefitLabel()
+                    + ")  -" + Money.format(cart.getDiscount()));
+            out.println(" 결제 금액: " + Money.format(cart.getTotal()));
+        }
     }
 
     /** @return 결제가 완료되어 고객 모드를 종료해야 하면 true */
@@ -218,9 +227,12 @@ public class ConsoleKiosk {
             out.println("  ! 장바구니가 비어 있습니다.");
             return false;
         }
+        cart.removeCoupon();
+        cart.setMember(null);
         printCart(cart);
+        applyCoupon(cart);
         out.println();
-        out.println("[결제 수단 선택]");
+        out.println("[결제 수단 선택]  결제 금액: " + Money.format(cart.getTotal()));
         out.println(" 1. 신용카드");
         out.println(" 2. 현금");
         out.println(" 3. 포인트 (회원)");
@@ -231,6 +243,7 @@ public class ConsoleKiosk {
         PaymentStrategy strategy;
         switch (choice) {
             case 1:
+                chooseRewardMember(cart);
                 String cardNo = in.readLine(" 카드 번호 16자리 (예: 1234-5678-9012-3456) > ");
                 int months = 0;
                 if (cart.getTotal() >= CardPayment.MIN_INSTALLMENT_AMOUNT) {
@@ -241,13 +254,17 @@ public class ConsoleKiosk {
                 strategy = new CardPayment(cardNo, months);
                 break;
             case 2:
+                chooseRewardMember(cart);
                 int cash = in.readInt(" 투입 금액 > ", 0, 10_000_000);
                 strategy = new CashPayment(cash);
                 break;
             default:
                 String phone = in.readLine(" 회원 전화번호 > ");
-                Optional<Member> member = service.getMemberRepository().findByPhone(phone);
-                member.ifPresent(m -> out.println(" " + m.getName() + "님, 보유 포인트: " + m.getPoints() + "P"));
+                Optional<Member> member = service.findMember(phone);
+                member.ifPresent(m -> {
+                    out.println(" " + m.getName() + "님, 보유 포인트: " + m.getPoints() + "P");
+                    cart.setMember(m);
+                });
                 strategy = new PointPayment(service.getMemberRepository(), phone);
         }
 
@@ -262,6 +279,47 @@ public class ConsoleKiosk {
         printReceipt(cart);
         in.readLine("Enter 를 누르면 처음 화면으로 돌아갑니다...");
         return true;
+    }
+
+    private void applyCoupon(Order cart) {
+        while (true) {
+            String code = in.readLine(" 쿠폰 코드 (Enter: 사용 안 함) > ");
+            if (code.isEmpty()) return;
+            Optional<Coupon> coupon = service.getCouponRepository().findByCode(code);
+            if (coupon.isEmpty()) {
+                out.println("  ! 존재하지 않는 쿠폰입니다.");
+                continue;
+            }
+            try {
+                cart.applyCoupon(coupon.get());
+                out.println("  ✔ " + coupon.get().getCode() + " 적용: -" + Money.format(cart.getDiscount())
+                        + " → 결제 금액 " + Money.format(cart.getTotal()));
+                return;
+            } catch (IllegalStateException e) {
+                out.println("  ! 쿠폰을 사용할 수 없습니다: " + e.getMessage());
+            }
+        }
+    }
+
+    /** 카드/현금 결제 시 포인트 적립 회원을 선택한다. 없는 번호면 즉석 가입을 안내한다. */
+    private void chooseRewardMember(Order cart) {
+        String phone = in.readLine(" 포인트 적립 전화번호 (Enter: 적립 안 함) > ");
+        if (phone.isEmpty()) return;
+        Optional<Member> member = service.findMember(phone);
+        if (member.isEmpty()) {
+            if (!in.readYesNo(" 등록되지 않은 번호입니다. 회원 가입 후 적립하시겠습니까?")) return;
+            String name = in.readLine(" 이름 > ");
+            try {
+                member = Optional.of(service.registerMember(phone, name));
+                out.println("  ✔ 회원 가입 완료: " + member.get().getName() + " (" + member.get().getPhone() + ")");
+            } catch (IllegalArgumentException e) {
+                out.println("  ! " + e.getMessage() + " 적립 없이 진행합니다.");
+                return;
+            }
+        }
+        cart.setMember(member.get());
+        out.println("  ✔ " + member.get().getName() + "님께 결제 금액의 "
+                + (int) (RewardManager.REWARD_RATE * 100) + "%가 적립됩니다.");
     }
 
     private void printReceipt(Order order) {
@@ -283,10 +341,18 @@ public class ConsoleKiosk {
             out.printf("     소계 %s%n", Money.format(line.getSubtotal()));
         }
         out.println(THIN);
-        out.println(" 합계 금액 : " + Money.format(order.getTotal()));
+        out.println(" 상품 합계 : " + Money.format(order.getSubtotal()));
+        if (order.getCoupon() != null) {
+            out.println(" 쿠폰 할인 : -" + Money.format(order.getDiscount()) + " (" + order.getCoupon().getCode() + ")");
+        }
+        out.println(" 결제 금액 : " + Money.format(order.getTotal()));
         out.println(" 결제 수단 : " + result.getMethodName());
         for (String detail : result.getDetails()) {
             out.println("   " + detail);
+        }
+        if (order.getMember() != null) {
+            out.println(" 포인트 적립 : " + order.getMember().getName() + "님 +" + order.getEarnedPoints()
+                    + "P (잔여 " + order.getMember().getPoints() + "P)");
         }
         out.println(LINE);
         out.println("  주문번호 " + order.getDisplayNumber() + "번 — 음료가 준비되면 호출해 드립니다.");
@@ -328,14 +394,16 @@ public class ConsoleKiosk {
             out.println(" 2. 재고 입고(충전)");
             out.println(" 3. 주문 상태 관리");
             out.println(" 4. 매출 정산");
+            out.println(" 5. 회원 / 쿠폰 현황");
             out.println(" 0. 로그아웃");
-            int choice = in.readInt("선택 > ", 0, 4);
+            int choice = in.readInt("선택 > ", 0, 5);
             switch (choice) {
                 case 0: return;
                 case 1: showInventory(); break;
                 case 2: restock(); break;
                 case 3: manageOrders(); break;
-                default: showSalesReport();
+                case 4: showSalesReport(); break;
+                default: showMembersAndCoupons();
             }
         }
     }
@@ -366,7 +434,7 @@ public class ConsoleKiosk {
         if (idx == 0) return;
         int qty = in.readInt("입고 수량 > ", 1, 10_000);
         Ingredient ing = ingredients[idx - 1];
-        service.getInventory().restock(ing, qty);
+        service.restock(ing, qty);
         out.println("  ✔ " + ing.getDisplayName() + " " + qty + ing.getUnit() + " 입고 완료 (현재 "
                 + service.getInventory().getStock(ing) + ing.getUnit() + ")");
     }
@@ -387,20 +455,72 @@ public class ConsoleKiosk {
                     out.println("        - " + line.getItem().getDescription() + " x" + line.getQuantity());
                 }
             }
-            int number = in.readInt("상태를 다음 단계로 변경할 주문번호 (0: 뒤로) > ", 0, Integer.MAX_VALUE);
+            int number = in.readInt("처리할 주문번호 (0: 뒤로) > ", 0, Integer.MAX_VALUE);
             if (number == 0) return;
             Optional<Order> found = service.getOrderQueue().findByNumber(number);
-            if (found.isEmpty() || found.get().getStatus() == OrderStatus.COMPLETED) {
+            if (found.isEmpty() || !found.get().getStatus().isActive()) {
                 out.println("  ! 진행 중인 주문 중 해당 번호가 없습니다.");
                 continue;
             }
             Order order = found.get();
             OrderStatus before = order.getStatus();
+            out.println(" 1. 다음 단계로 변경 (" + before + " → " + before.next() + ")");
+            if (before.isCancellable()) {
+                out.println(" 2. 주문 취소 / 환불"
+                        + (before == OrderStatus.WAITING ? " (재고 복원)" : " (제조 중: 재고 복원 안 함)"));
+            }
+            out.println(" 0. 뒤로");
+            int action = in.readInt("선택 > ", 0, before.isCancellable() ? 2 : 1);
+            if (action == 0) continue;
+            if (action == 2) {
+                cancelOrder(order);
+                continue;
+            }
             order.advanceStatus();
             out.println("  ✔ #" + order.getDisplayNumber() + " " + before + " → " + order.getStatus());
             if (order.getStatus() == OrderStatus.READY_FOR_PICKUP) {
                 out.println("  🔔 [호출] " + order.getDisplayNumber() + "번 고객님, 주문하신 메뉴가 준비되었습니다!");
             }
+        }
+    }
+
+    private void cancelOrder(Order order) {
+        if (!in.readYesNo(" #" + order.getDisplayNumber() + " 주문(" + Money.format(order.getTotal())
+                + ")을 취소하고 환불하시겠습니까?")) {
+            return;
+        }
+        PaymentResult refund = service.cancelOrder(order);
+        if (!refund.isSuccess()) {
+            out.println("  ✘ 환불 실패: " + refund.getMessage());
+            return;
+        }
+        out.println("  ✔ #" + order.getDisplayNumber() + " 취소 완료 — " + refund.getMessage());
+        for (String detail : refund.getDetails()) {
+            out.println("     " + detail);
+        }
+        if (order.getCoupon() != null) {
+            out.println("     쿠폰 " + order.getCoupon().getCode() + " 복원");
+        }
+        if (order.getMember() != null && order.getEarnedPoints() > 0) {
+            out.println("     적립 포인트 회수: " + order.getMember().getName() + "님 (잔여 "
+                    + order.getMember().getPoints() + "P)");
+        }
+        if (order.getCancelledFrom() == OrderStatus.WAITING) {
+            out.println("     사용 예정이던 재료를 재고로 복원했습니다.");
+        }
+    }
+
+    private void showMembersAndCoupons() {
+        out.println();
+        out.println("[회원 현황]");
+        for (Member m : service.getMemberRepository().findAll()) {
+            out.printf(" %-14s %-6s %,8dP%n", m.getPhone(), m.getName(), m.getPoints());
+        }
+        out.println(THIN);
+        out.println("[쿠폰 현황]");
+        for (Coupon c : service.getCouponRepository().findAll()) {
+            String min = c.getMinOrderAmount() > 0 ? " (최소 " + Money.format(c.getMinOrderAmount()) + ")" : "";
+            out.printf(" %-12s %s%s  [%s]%n", c.getCode(), c.getBenefitLabel(), min, c.isUsed() ? "사용됨" : "사용 가능");
         }
     }
 
@@ -413,6 +533,8 @@ public class ConsoleKiosk {
         out.println(LINE);
         out.println(" 총 주문 건수 : " + sales.getTodayOrderCount() + "건");
         out.println(" 총 매출액    : " + Money.format(total));
+        out.println(" 쿠폰 할인액  : " + Money.format(sales.getTodayDiscountTotal()));
+        out.println(" 취소/환불    : " + sales.getTodayRefundCount() + "건 (" + Money.format(sales.getTodayRefundTotal()) + ", 매출에서 제외)");
         out.println(THIN);
         out.println(" [결제 수단별 매출]");
         Map<String, Double> byMethod = sales.getTodaySalesByMethod();

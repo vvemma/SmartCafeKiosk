@@ -3,12 +3,13 @@ package com.smartcafe.payment;
 import java.util.List;
 import java.util.Optional;
 
-/** 회원 포인트로 결제하고, 결제 금액의 5%를 다시 적립한다. */
+/**
+ * 회원 포인트로 결제한다. 5% 적립은 결제 수단과 무관하게 RewardManager(Observer)가 처리한다.
+ */
 public class PointPayment implements PaymentStrategy {
-    public static final double REWARD_RATE = 0.05;
-
     private final MemberRepository memberRepository;
     private final String phone;
+    private Member payer;
 
     public PointPayment(MemberRepository memberRepository, String phone) {
         this.memberRepository = memberRepository;
@@ -18,9 +19,11 @@ public class PointPayment implements PaymentStrategy {
     @Override
     public String getMethodName() { return "포인트"; }
 
+    public Optional<Member> findMember() { return memberRepository.findByPhone(phone); }
+
     @Override
     public PaymentResult pay(double amount) {
-        Optional<Member> found = memberRepository.findByPhone(phone);
+        Optional<Member> found = findMember();
         if (found.isEmpty()) {
             return PaymentResult.failure(getMethodName(), "등록되지 않은 회원입니다: " + phone);
         }
@@ -32,13 +35,21 @@ public class PointPayment implements PaymentStrategy {
                         + member.getPoints() + "P, 필요: " + price + "P)");
             }
             member.usePoints(price);
-            int reward = (int) Math.floor(price * REWARD_RATE);
-            member.addPoints(reward);
+            payer = member;
             return PaymentResult.success(getMethodName(), amount, "포인트 결제가 완료되었습니다.", List.of(
                     "회원: " + member.getName() + " (" + member.getPhone() + ")",
-                    "사용 포인트: " + price + "P",
-                    "적립 포인트(5%): " + reward + "P",
-                    "잔여 포인트: " + member.getPoints() + "P"));
+                    "사용 포인트: " + price + "P"));
         }
+    }
+
+    @Override
+    public PaymentResult refund(double amount) {
+        if (payer == null) {
+            return PaymentResult.failure(getMethodName(), "결제 내역이 없어 환불할 수 없습니다.");
+        }
+        int points = (int) Math.round(amount);
+        payer.addPoints(points);
+        return PaymentResult.success(getMethodName(), amount, "사용한 포인트가 복원되었습니다.", List.of(
+                "복원 포인트: " + points + "P"));
     }
 }

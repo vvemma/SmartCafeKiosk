@@ -12,6 +12,7 @@ public class CardPayment implements PaymentStrategy {
 
     private final String cardNumber;
     private final int installmentMonths;
+    private String approvalNo;
 
     /** @param installmentMonths 0 이면 일시불, 2~12 이면 할부 개월 수 */
     public CardPayment(String cardNumber, int installmentMonths) {
@@ -34,12 +35,23 @@ public class CardPayment implements PaymentStrategy {
             return PaymentResult.failure(getMethodName(),
                     "할부는 " + Money.format(MIN_INSTALLMENT_AMOUNT) + " 이상 결제 시에만 가능합니다.");
         }
-        String approvalNo = String.format("%08d", RANDOM.nextInt(100_000_000));
+        approvalNo = String.format("%08d", RANDOM.nextInt(100_000_000));
         String plan = installmentMonths == 0 ? "일시불" : installmentMonths + "개월 할부";
         return PaymentResult.success(getMethodName(), amount, "카드 승인이 완료되었습니다.", List.of(
                 "카드번호: " + maskedNumber(),
                 "할부: " + plan,
                 "승인번호: " + approvalNo));
+    }
+
+    @Override
+    public PaymentResult refund(double amount) {
+        if (approvalNo == null) {
+            return PaymentResult.failure(getMethodName(), "승인 내역이 없어 취소할 수 없습니다.");
+        }
+        return PaymentResult.success(getMethodName(), amount, "카드 승인이 취소되었습니다.", List.of(
+                "카드번호: " + maskedNumber(),
+                "원승인번호: " + approvalNo,
+                "취소금액: " + Money.format(amount)));
     }
 
     private String maskedNumber() {

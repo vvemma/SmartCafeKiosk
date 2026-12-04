@@ -1,7 +1,9 @@
 package com.smartcafe.order;
 
+import com.smartcafe.coupon.Coupon;
 import com.smartcafe.menu.Ingredient;
 import com.smartcafe.menu.MenuItem;
+import com.smartcafe.payment.Member;
 import com.smartcafe.payment.PaymentResult;
 import com.smartcafe.payment.PaymentStrategy;
 
@@ -25,6 +27,11 @@ public class Order {
     private OrderStatus status = OrderStatus.PENDING_PAYMENT;
     private PaymentStrategy paymentStrategy;
     private PaymentResult paymentResult;
+    private PaymentResult refundResult;
+    private OrderStatus cancelledFrom;
+    private Coupon coupon;
+    private Member member;
+    private int earnedPoints;
     private int orderNumber;
     private LocalDateTime orderedAt;
 
@@ -77,8 +84,38 @@ public class Order {
     }
 
     /** 다형성: 구체 타입(Coffee/Dessert/데코레이터)과 무관하게 getCost() 로 합산한다. */
-    public double getTotal() {
+    public double getSubtotal() {
         return items.stream().mapToDouble(MenuItem::getCost).sum();
+    }
+
+    public double getDiscount() {
+        return coupon == null ? 0 : coupon.calculateDiscount(getSubtotal());
+    }
+
+    /** 실제 결제 금액 = 상품 합계 - 쿠폰 할인. */
+    public double getTotal() {
+        return getSubtotal() - getDiscount();
+    }
+
+    /** 쿠폰을 적용한다. 사용할 수 없으면 IllegalStateException(사유 포함). */
+    public void applyCoupon(Coupon coupon) {
+        ensureEditable();
+        String error = coupon.validate(getSubtotal());
+        if (error != null) {
+            throw new IllegalStateException(error);
+        }
+        this.coupon = coupon;
+    }
+
+    public void removeCoupon() {
+        ensureEditable();
+        this.coupon = null;
+    }
+
+    /** 포인트를 적립받을 회원을 지정한다 (결제 수단과 무관). */
+    public void setMember(Member member) {
+        ensureEditable();
+        this.member = member;
     }
 
     public Map<Ingredient, Integer> getRequiredIngredients() {
@@ -97,6 +134,12 @@ public class Order {
         if (items.isEmpty()) {
             return PaymentResult.failure(strategy.getMethodName(), "장바구니가 비어 있습니다.");
         }
+        if (coupon != null) {
+            String error = coupon.validate(getSubtotal());
+            if (error != null) {
+                return PaymentResult.failure(strategy.getMethodName(), "쿠폰 " + coupon.getCode() + ": " + error);
+            }
+        }
         PaymentResult result = strategy.pay(getTotal());
         if (!result.isSuccess()) {
             return result;
@@ -106,6 +149,9 @@ public class Order {
         this.orderNumber = orderNumberIssuer.getAsInt();
         this.orderedAt = LocalDateTime.now();
         this.status = OrderStatus.WAITING;
+        if (coupon != null) {
+            coupon.markUsed();
+        }
         for (OrderObserver observer : new ArrayList<>(observers)) {
             observer.onOrderConfirmed(this);
         }
@@ -123,6 +169,30 @@ public class Order {
         }
     }
 
+    /**
+     * 주문을 취소하고 같은 결제 수단으로 환불한다. 환불 성공 시 옵저버에 알려
+     * 매출 취소, 적립 포인트 회수, (제조 전이면) 재고 복원을 수행한다.
+     */
+    public PaymentResult cancel() {
+        if (!status.isCancellable()) {
+            throw new IllegalStateException("'" + status.getLabel() + "' 상태의 주문은 취소할 수 없습니다.");
+        }
+        PaymentResult refund = paymentStrategy.refund(paymentResult.getAmount());
+        if (!refund.isSuccess()) {
+            return refund;
+        }
+        this.refundResult = refund;
+        this.cancelledFrom = status;
+        this.status = OrderStatus.CANCELLED;
+        if (coupon != null) {
+            coupon.restore();
+        }
+        for (OrderObserver observer : new ArrayList<>(observers)) {
+            observer.onOrderCancelled(this);
+        }
+        return refund;
+    }
+
     private void ensureEditable() {
         if (status != OrderStatus.PENDING_PAYMENT) {
             throw new IllegalStateException("이미 결제된 주문은 변경할 수 없습니다.");
@@ -134,6 +204,20 @@ public class Order {
     public PaymentStrategy getPaymentStrategy() { return paymentStrategy; }
 
     public PaymentResult getPaymentResult() { return paymentResult; }
+
+    public PaymentResult getRefundResult() { return refundResult; }
+
+    /** 취소 직전 상태 (취소되지 않았으면 null). */
+    public OrderStatus getCancelledFrom() { return cancelledFrom; }
+
+    public Coupon getCoupon() { return coupon; }
+
+    public Member getMember() { return member; }
+
+    public int getEarnedPoints() { return earnedPoints; }
+
+    /** RewardManager 가 적립 결과를 기록한다. */
+    public void setEarnedPoints(int earnedPoints) { this.earnedPoints = earnedPoints; }
 
     public int getOrderNumber() { return orderNumber; }
 
