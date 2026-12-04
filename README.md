@@ -8,7 +8,7 @@
 
 | 항목 | 요구사항 |
 |---|---|
-| JDK | **Java 17 이상** (`javac`, `jar`, `java` 명령 사용 가능해야 함) |
+| Java | **실행만: Java 11 이상(JRE)**. 빌드까지 하려면 JDK 11 이상 (`javac`, `jar`) |
 | OS | Windows / macOS / Linux |
 | 터미널 | UTF-8 출력 지원 (Windows 스크립트는 `chcp 65001` 자동 설정) |
 
@@ -18,9 +18,9 @@
 ./run.sh        # 실행 (jar 가 없으면 자동 빌드)
 ./test.sh       # 자동 테스트 실행
 
-# Windows
-build.bat
-run.bat
+# Windows (더블클릭 가능, 빌드된 SmartCafeKiosk.jar 포함)
+run.bat         # 바로 실행
+build.bat       # 소스를 수정한 뒤 jar 다시 빌드 (JDK 필요)
 
 # 직접 실행 (인자: 데이터 저장 폴더, 기본값 ./data)
 java -jar SmartCafeKiosk.jar [dataDir]

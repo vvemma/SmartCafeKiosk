@@ -3,6 +3,6 @@
 set -e
 cd "$(dirname "$0")"
 rm -rf out && mkdir -p out/classes
-javac --release 17 -encoding UTF-8 -d out/classes $(find src -name '*.java')
+javac --release 11 -encoding UTF-8 -d out/classes $(find src -name '*.java')
 jar --create --file SmartCafeKiosk.jar --main-class com.smartcafe.Main -C out/classes .
 echo "Build complete: SmartCafeKiosk.jar"
